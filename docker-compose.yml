@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: gozon
+      POSTGRES_PASSWORD: gozon
+      POSTGRES_DB: gozon
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gozon -d gozon"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  orders1:
+    build: ./services/orders
+    environment:
+      SERVICE_NAME: orders1
+      DATABASE_URL: postgresql+asyncpg://gozon:gozon@postgres:5432/gozon
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      ORDERS_PAY_QUEUE: orders.pay
+      PAYMENTS_RESULT_QUEUE: payments.result
+      OUTBOX_POLL_INTERVAL_SEC: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  orders2:
+    build: ./services/orders
+    environment:
+      SERVICE_NAME: orders2
+      DATABASE_URL: postgresql+asyncpg://gozon:gozon@postgres:5432/gozon
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      ORDERS_PAY_QUEUE: orders.pay
+      PAYMENTS_RESULT_QUEUE: payments.result
+      OUTBOX_POLL_INTERVAL_SEC: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  payments:
+    build: ./services/payments
+    environment:
+      DATABASE_URL: postgresql+asyncpg://gozon:gozon@postgres:5432/gozon
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      ORDERS_PAY_QUEUE: orders.pay
+      PAYMENTS_RESULT_QUEUE: payments.result
+      OUTBOX_POLL_INTERVAL_SEC: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    expose:
+      - "8001"
+
+  gateway:
+    image: nginx:1.27
+    ports:
+      - "8080:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - orders1
+      - orders2
+      - payments
